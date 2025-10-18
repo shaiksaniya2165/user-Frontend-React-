@@ -1,0 +1,327 @@
+import React, { useState, useEffect } from "react";
+
+const API_BASE = "/api";
+
+function useGeolocation() {
+  const [location, setLocation] = useState({ lat: null, lng: null, error: null });
+
+  useEffect(() => {
+    if (!navigator.geolocation) {
+      setLocation((loc) => ({ ...loc, error: "Geolocation not supported" }));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => setLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude, error: null }),
+      () => setLocation((loc) => ({ ...loc, error: "Permission denied or error" }))
+    );
+  }, []);
+
+  return location;
+}
+
+export default function SaniyaPetRental() {
+  const [page, setPage] = useState("home"); // home, petDetails, myRentals, profile, login, register
+  const [pets, setPets] = useState([]);
+  const [selectedPet, setSelectedPet] = useState(null);
+  const [rentals, setRentals] = useState([]);
+  const [userProfile, setUserProfile] = useState({ name: "", address: "" });
+  const [token, setToken] = useState(null);
+  const location = useGeolocation();
+
+  // Fetch pets near location when on Home page and location available
+  useEffect(() => {
+    if (page === "home" && location.lat && location.lng) {
+      fetch(`${API_BASE}/pets/near?lat=${location.lat}&lng=${location.lng}`)
+        .then((res) => res.json())
+        .then(setPets)
+        .catch(console.error);
+    }
+  }, [location, page]);
+
+  // Fetch rentals when on MyRentals page
+  useEffect(() => {
+    if (page === "myRentals" && token) {
+      fetchRentals();
+    }
+  }, [page, token]);
+
+  // Fetch current rentals from backend
+  async function fetchRentals() {
+    try {
+      const res = await fetch(`${API_BASE}/rentals`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error("Failed to fetch rentals");
+      const data = await res.json();
+      setRentals(data);
+    } catch (err) {
+      console.error(err);
+      setRentals([]);
+    }
+  }
+
+  // Start renting a pet
+  async function rentPet(petId) {
+    if (!token) {
+      alert("Please login to rent a pet");
+      setPage("login");
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE}/rent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ petId }),
+      });
+      if (!res.ok) throw new Error("Failed to start rental");
+      alert("Rental started!");
+      setPage("myRentals");
+      fetchRentals();
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  // End rental session
+  async function endRental(rentalId) {
+    try {
+      const res = await fetch(`${API_BASE}/rent/end`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ rentalId }),
+      });
+      if (!res.ok) throw new Error("Failed to end rental");
+      alert("Rental ended!");
+      fetchRentals();
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  // Login API call
+  async function login(username, password) {
+    try {
+      const res = await fetch(`${API_BASE}/users/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      if (!res.ok) throw new Error("Login failed");
+      const data = await res.json();
+      setToken(data.token);
+      alert("Logged in!");
+      setPage("home");
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  // Register API call
+  async function register(username, password) {
+    try {
+      const res = await fetch(`${API_BASE}/users/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      if (!res.ok) throw new Error("Registration failed");
+      alert("Registration successful! Please login.");
+      setPage("login");
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  // Save profile (mockup, add API call as needed)
+  function saveProfile() {
+    alert("Profile saved (mockup)");
+    // You can add API call to save profile here
+  }
+
+  // --- Components ---
+
+  function Home() {
+    if (location.error) return <p>Error getting location: {location.error}</p>;
+    if (!location.lat) return <p>Loading location...</p>;
+    if (pets.length === 0) return <p>No pets found near your location.</p>;
+
+    return (
+      <>
+        <h2>Pets Available Near You</h2>
+        <ul>
+          {pets.map((pet) => (
+            <li key={pet.id}>
+              <b>{pet.name}</b> ({pet.type}){" "}
+              <button
+                onClick={() => {
+                  setSelectedPet(pet);
+                  setPage("petDetails");
+                }}
+              >
+                Details
+              </button>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+
+  function PetDetails() {
+    if (!selectedPet) return <p>No pet selected</p>;
+
+    return (
+      <>
+        <h2>{selectedPet.name}</h2>
+        <p>Type: {selectedPet.type}</p>
+        <p>Description: {selectedPet.description}</p>
+        <button onClick={() => rentPet(selectedPet.id)}>Rent Now</button>{" "}
+        <button onClick={() => setPage("home")}>Back</button>
+      </>
+    );
+  }
+
+  function MyRentals() {
+    if (!token) return <p>Please login to see your rentals.</p>;
+    if (rentals.length === 0) return <p>No active rentals.</p>;
+
+    return (
+      <>
+        <h2>My Rentals</h2>
+        <ul>
+          {rentals.map((rental) => (
+            <li key={rental.id}>
+              Pet: {rental.petName} | Hours: {rental.hours} | Cost: ${rental.cost.toFixed(2)}{" "}
+              {rental.active && <button onClick={() => endRental(rental.id)}>End Rental</button>}
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+
+  function Profile() {
+    const [name, setName] = useState(userProfile.name);
+    const [address, setAddress] = useState(userProfile.address);
+
+    return (
+      <>
+        <h2>Profile</h2>
+        <label>
+          Name:{" "}
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Your name"
+          />
+        </label>
+        <br />
+        <label>
+          Address:{" "}
+          <input
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder="Your address"
+          />
+        </label>
+        <br />
+        <button
+          onClick={() => {
+            setUserProfile({ name, address });
+            saveProfile();
+          }}
+        >
+          Save
+        </button>
+      </>
+    );
+  }
+
+  function Login() {
+    const [username, setUsername] = useState("");
+    const [password, setPassword] = useState("");
+
+    return (
+      <>
+        <h2>Login</h2>
+        <input
+          placeholder="Username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+        />
+        <br />
+        <input
+          type="password"
+          placeholder="Password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        <br />
+        <button onClick={() => login(username, password)}>Login</button>{" "}
+        <button onClick={() => setPage("register")}>Register</button>
+      </>
+    );
+  }
+
+  function Register() {
+    const [username, setUsername] = useState("");
+    const [password, setPassword] = useState("");
+
+    return (
+      <>
+        <h2>Register</h2>
+        <input
+          placeholder="Username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+        />
+        <br />
+        <input
+          type="password"
+          placeholder="Password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        <br />
+        <button onClick={() => register(username, password)}>Register</button>{" "}
+        <button onClick={() => setPage("login")}>Back to Login</button>
+      </>
+    );
+  }
+
+  return (
+    <div style={{ padding: 20 }}>
+      <header>
+        <h1>Saniya Pet Rental</h1>
+        <nav>
+          <button onClick={() => setPage("home")}>Home</button>{" "}
+          <button onClick={() => setPage("myRentals")}>My Rentals</button>{" "}
+          <button onClick={() => setPage("profile")}>Profile</button>{" "}
+          {!token && <button onClick={() => setPage("login")}>Login</button>}
+          {token && (
+            <button
+              onClick={() => {
+                setToken(null);
+                setUserProfile({ name: "", address: "" });
+                alert("Logged out");
+                setPage("home");
+              }}
+            >
+              Logout
+            </button>
+          )}
+        </nav>
+        <hr />
+      </header>
+
+      <main>
+        {page === "home" && <Home />}
+        {page === "petDetails" && <PetDetails />}
+        {page === "myRentals" && <MyRentals />}
+        {page === "profile" && <Profile />}
+        {page === "login" && <Login />}
+        {page === "register" && <Register />}
+      </main>
+    </div>
+  );
+}
